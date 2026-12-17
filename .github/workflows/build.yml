@@ -19,25 +19,10 @@ jobs:
 
       - name: Clone OpenWrt source
         run: |
-          git clone -b openwrt-23.05 --single-branch https://git.openwrt.org/openwrt/openwrt.git
-
+          git clone -b openwrt-23.05 --single-branch https://openwrt.org
           cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-
-      - name: Patch regdb & disable signature check
-        run: |
-          cd openwrt
-          cat << 'EOF' > package/firmware/wireless-regdb/patches/999-superchannel.patch
-          --- a/db.txt
-          +++ b/db.txt
-          @@ -1,5 +1,6 @@
-           country 00:
-          -	(2402 - 2482 @ 40), (20)
-          -	(5170 - 5250 @ 80), (20), AUTO-BW
-          +	(2402 - 2482 @ 40), (34)
-          +	(4900 - 6100 @ 160), (34)
-          EOF
 
       - name: Configure target CR6609 & LuCI
         run: |
@@ -52,6 +37,19 @@ jobs:
           # CONFIG_CFG80211_REQUIRE_SIGNED_REGDB is not set
           EOF
           make defconfig
+
+      - name: Patch regdb cleanly for SuperChannel & 34dBm
+        run: |
+          cd openwrt
+          make package/firmware/wireless-regdb/prepare QUILT=1
+          cd build_dir/target-*/wireless-regdb-*
+          quilt new 999-superchannel.patch
+          quilt add db.txt
+          sed -i '/country 00:/,/country / { /country 00:/! { /country /!d; } }' db.txt
+          sed -i '/country 00:/a \	(2402 - 2482 @ 40), (34)\n\	(4900 - 6100 @ 160), (34)' db.txt
+          quilt refresh
+          cd ../../..
+          make package/firmware/wireless-regdb/update
 
       - name: Compile Firmware
         run: |
