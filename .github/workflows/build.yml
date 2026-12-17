@@ -20,21 +20,34 @@ jobs:
       - name: Clone OpenWrt source
         run: |
           git clone -b openwrt-23.05 --single-branch https://github.com/openwrt/openwrt.git
-
           cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Inject SuperChannel & 34dBm into regdb Makefile
+      - name: Unlock SuperChannel, mac80211 & MT7915 34dBm
         run: |
           cd openwrt
-          sed -i 's|db2fw.py|db2fw.py|g' package/firmware/wireless-regdb/Makefile
+          # 1. Disable signed regdb requirement in mac80211
+          sed -i 's/CONFIG_CFG80211_REQUIRE_SIGNED_REGDB=y/# CONFIG_CFG80211_REQUIRE_SIGNED_REGDB is not set/g' package/kernel/mac80211/Makefile
+          sed -i 's/-DCONFIG_CFG80211_REQUIRE_SIGNED_REGDB//g' package/kernel/mac80211/Makefile
+
+          # 2. Inject SuperChannel (4900-6100) & 34dBm into wireless-regdb
           python3 -c '
           with open("package/firmware/wireless-regdb/Makefile", "r") as f:
               content = f.read()
           inject = """\tprintf "country 00:\\n\\t(2402 - 2482 @ 40), (34)\\n\\t(4900 - 6100 @ 160), (34)\\n" > $(PKG_BUILD_DIR)/db.txt\n\t$(STAGING_DIR_HOST)/bin/python3 $(PKG_BUILD_DIR)/db2fw.py"""
           content = content.replace("$(STAGING_DIR_HOST)/bin/python3 $(PKG_BUILD_DIR)/db2fw.py", inject)
           with open("package/firmware/wireless-regdb/Makefile", "w") as f:
+              f.write(content)
+          '
+
+          # 3. Unlock 34dBm TX power limit in mt76 driver
+          python3 -c '
+          with open("package/kernel/mt76/Makefile", "r") as f:
+              content = f.read()
+          hook = "define Build/Prepare\n\t$(call Build/Prepare/Default)\n\tsed -i \"s/chan->max_power = .*/chan->max_power = 34;/g\" $(PKG_BUILD_DIR)/mac80211.c\n\tsed -i \"s/chan->max_reg_power = .*/chan->max_reg_power = 34;/g\" $(PKG_BUILD_DIR)/mac80211.c\nendef\n\ndefine Build/Compile"
+          content = content.replace("define Build/Compile", hook)
+          with open("package/kernel/mt76/Makefile", "w") as f:
               f.write(content)
           '
 
